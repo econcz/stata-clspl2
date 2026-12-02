@@ -1,4 +1,4 @@
-* version 2.0.0  27nov2026
+* version 2.0.1  02dec2026
 
 version 15.1
 clear all
@@ -23,7 +23,7 @@ mata set matastrict on
 		     rank, final, alpha, rho, residual, kappaC, kappaB, kappaA,      ///
 		     rmsa, rmsa_failures, r2_partial, nrmse, nrmse_partial,          ///
 		     nrmse_ttest_failures, seed, m, p, i, j, zero_diagonal, tol_v,   ///
-		     kkt_error, bound_error, eq_error, n_fixed
+		     kkt_error, bound_error, eq_error, n_fixed, cond_tolerance
 		`SS' problem, distribution, step1, rho_source, final_status,       ///
 		     solver, retry, polish, nrmse_ttest_key
 		`RV' b, x_lb, x_ub, zhat, zhat0, sv_discarded, fixed, fixed_at, z, ///
@@ -52,82 +52,96 @@ mata set matastrict on
 
 		class constructor: default order and values of member variables
 
-		This class initiates and stores the results of a two-stage estimation
-		process for constrained least-squares problems under a canonical matrix
-		structure. The approach is designed for underdetermined, ill-posed, or
-		structurally constrained systems. It implements the methodology of
-		pyclsp 5.0.0 for α = 1 (Ridge), the only case without an external
-		convex solver.
+		The class CLSPL2 stores a Convex Least Squares Programming (CLSP)
+		problem in its canonical form A·z = b and the results of its two-step
+		estimation. It implements the methodology of pyclsp 5.0.0 for α = 1
+		(Ridge), the only case that needs no external convex solver. All rows
+		of A, the constraint rows C included, are least-squares rows; only the
+		bounds on x and the signs of the S slacks are enforced exactly.
 
-		Stage 1 computes zhat0 = A_k⁺b from one SVD of A·Z (optionally with the
-		columns scaled, A·Z·D), where A_k keeps the singular values above the
-		cutoff `rcond`; with bounds on x (and signed slacks), zhat solves the
-		bounded least-squares problem on A_k (active-set BVLS, verified by the
-		KKT conditions). If r > 1, the slack block Q is rebuilt from the signs
-		of the residuals of the M rows and the estimate is refined.
+		Step 1 computes zhat0 = A_k⁺·b from one SVD of A·Z (A·Z·D with column
+		scaling), where A_k keeps the singular values above the cutoff
+		`rcond`. With bounds on x or signed slacks, zhat solves the bounded
+		least-squares problem on A_k by an active-set BVLS method, verified by
+		the KKT conditions. If r > 1, the slack block Q is rebuilt from the
+		signs of the residuals of the M rows and the estimate is refined.
 
-		Stage 2 (final = 1) returns the minimizer of ‖z − zhat0‖₂ subject to
-		A_k·z = w* = A_k·zhat and to the bounds, solved exactly by a semismooth
-		Newton method on its dual (z = clip(zhat0 − V_k·λ) is within the bounds
-		for every λ), and verified as in pyclsp (bounds, ‖A_k·z − w*‖₂, the
-		error in units of z, and the objective compared with that of zhat).
+		Step 2 (final = 1) returns the minimizer of ‖z − zhat0‖₂ subject to
+		A_k·z = w* = A_k·zhat and to the bounds: the anchor zhat0 (clipped to
+		the bounds) if it is feasible, otherwise the solution of a semismooth
+		Newton method on the dual. The result is verified as in pyclsp
+		(bounds, ‖A_k·z − w*‖₂, the error in the units of z and the objective
+		compared with that of zhat); a failed verification falls back to zhat.
 
-		The class also supports diagnostic routines such as bootstrap or Monte
-		Carlo hypothesis testing and row-wise deletion sensitivity analysis.
+		corr() and ttest() provide the row-deletion correlogram of the
+		constraint rows and bootstrap or Monte Carlo t-tests on the NRMSE.
 
 		Attributes:
 		----
 		this.A : real matrix
-		    Canonical design matrix with block structure A = [C | S; M | Q].
+		    Canonical design matrix [C, S, 0 \ M, 0, Q].
 
 		this.A_base : real matrix
-		    Design matrix of the fit specification without Q, from which every
-		    solve() starts (also in the refits of corr() and ttest()).
+		    A without Q (the fit specification), from which every solve()
+		    starts, also in the refits of corr() and ttest().
 
 		this.C_idx : real matrix
-		    Pair of integers (rows, columns) of the C block inside A.
+		    Numbers of rows and columns (k, n) of the C block.
 
 		this.S_idx : real matrix
-		    Pair of integers (first, last) of the columns of the S block (empty
-		    if last < first).
+		    First and last column of the S block in A (no S if last < first).
 
 		this.b : real colvector
-		    Right-hand side vector for the linear system A·z = b.
+		    Right-hand side of A·z = b (b_C, then b_M).
 
 		this.Z : real matrix
-		    Symmetric idempotent matrix of the Bott–Duffin subspace. Defaults to
-		    the identity (Moore–Penrose).
+		    Symmetric idempotent matrix (projector) of the Bott–Duffin
+		    inverse; the identity (Moore–Penrose) by default.
 
 		this.rcond : real scalar
-		    Relative cutoff on the singular values of A·Z that defines A_k: 0
-		    (default) for sqrt(max(rows, cols)·ε), −1 for `tolerance`, or a
+		    Relative cutoff on the singular values of A·Z that defines A_k:
+		    0 (default) for sqrt(max(rows, cols)·ε), −1 for `tolerance` or a
 		    number in (0, 1).
 
 		this.tolerance : real scalar
-		    Tolerance of the bounds, of the convergence of r > 1 and of the
-		    verification of Step 2 (tol_v = sqrt(tolerance)·s_u).
+		    Tolerance of the bounds and the KKT check of BVLS, of the
+		    convergence of r > 1 and of the verification of Step 2
+		    (tol_v = sqrt(tolerance)·s_u).
+
+		this.cond_tolerance : real scalar
+		    Relative singular-value cutoff of the condition numbers (. for
+		    1e-14), reused by the refits of corr().
 
 		this.iteration_limit : real scalar
-		    Maximum number of passes of BVLS and of iterations for r > 1.
+		    Limit of the BVLS passes (continued beyond it with a note) and of
+		    the iterations for r > 1.
 
 		this.x_lb, this.x_ub : real colvector
 		    Bounds on x (−maxdouble() and maxdouble() for an unbounded side).
 
 		this.slack_sign, this.scale : real scalar
-		    Whether the slacks of S are ≥ 0, and whether the columns of A·Z are
-		    equilibrated in both steps.
+		    Whether the slacks of S are ≥ 0, and whether the columns of A·Z
+		    are equilibrated in both steps.
 
 		this.zhat0, this.zhat : real colvector
-		    Unbounded and (bounded) first-step estimates.
+		    Unbounded and (bounded) Step 1 estimates; zhat0 is the anchor of
+		    Step 2.
+
+		this.fixed, this.fixed_at, this.n_fixed : real colvector, real scalar
+		    Final working set of BVLS (the variables fixed at a bound), the
+		    pass at which each was fixed (0 = free) and its size; it is not
+		    the set of binding bounds.
 
 		this.rank, this.sv_discarded : real scalar, real colvector
 		    Effective rank of A·Z and the discarded singular values.
 
 		this.z, this.x, this.y : real colvector, real matrix, real colvector
-		    Final solution, its variable part (m × p) and its slack part.
+		    Final solution, its variable part (m × p if p is set, else a
+		    column) and its slack part (y, then y_res).
 
 		this.rho, this.residual : real scalar
-		    ρ = ‖b − w*‖₂ and ‖b − A·z‖₂.
+		    ρ = ‖b − w*‖₂ on the retained system A_k, and ‖b − A·z‖₂ on the
+		    original A.
 
 		this.step1, this.rho_source, this.final_status, this.solver,
 		this.retry, this.polish, this.tol_v, this.kkt_error, this.bound_error,
@@ -136,13 +150,15 @@ mata set matastrict on
 		this.kappaC, this.kappaB, this.kappaA : real scalar
 		    Condition numbers of C_canon, B^(r) = A·pinv(C_canon) and A^(r).
 
-		this.rmsa, this.rmsa_i, this.rmsa_d* : correlogram of corr().
+		this.rmsa, this.rmsa_i, this.rmsa_d*, this.rmsa_failures :
+		    correlogram of corr() and the number of its failed refits.
 
 		this.r2_partial, this.nrmse, this.nrmse_partial : goodness of fit
 		    (NRMSE missing if sd(b) = 0).
 
-		this.nrmse_ttest : real colvector
-		    NRMSE sample generated by ttest() under H₀.
+		this.nrmse_ttest, this.nrmse_ttest_failures : real colvector, scalar
+		    NRMSE sample generated by ttest() under H₀ and the number of its
+		    failed refits.
 
 		this.z_lower, this.z_upper, this.x_*, this.y_* : sensitivity bands
 		    z ∓ |z|·κ(A)·‖b − A·z‖₂ / ‖b‖₂ (missing if b = 0).
@@ -164,6 +180,7 @@ mata set matastrict on
 	this.zero_diagonal        =                                0
 	this.rcond                = /* cutoff (0: default)      */ 0
 	this.tolerance            =                                sqrt(epsilon(1))
+	this.cond_tolerance       = /* cutoff of κ (.: 1e-14)   */ .
 	this.iteration_limit      = /* limit  of iterations     */ 50
 	this.x_lb                 = /* lower bounds on x        */ J(0,1,.)
 	this.x_ub                 = /* upper bounds on x        */ J(0,1,.)
@@ -233,36 +250,40 @@ mata set matastrict on
 
 		(void) canonize()
 
-		This method assembles the constraint matrix A from user-supplied or
-		internally generated components — C, S, M, and Q — and assigns the
-		corresponding right-hand side vector b. It is a required pre-step before
-		solving a Convex Least Squares Programming (CLSP) problem, and stores
-		the fit specification (A without Q, problem, m, p, i, j, zero_diagonal)
-		for later solves.
+		This method assembles the canonical matrix A = [C, S, 0 \ M, 0, Q]
+		from the supplied or generated blocks C, S, M and Q and sets the
+		right-hand side b. solve() calls it for every new specification, and
+		it stores the fit specification (A without Q, problem, m, p, i, j,
+		zero_diagonal) for later solves.
 
 		Parameters:
 		----
 		problem : string scalar
-		    Structural template for matrix construction. One of:
-		    - "ap"   or "tm" : allocation or tabular matrix problem.
-		    - "cmls" or "rp" : constrained modular least squares or RP-type.
-		    - ""     or other: General CLSP problems (user-defined C and/or M).
+		    Structural template, matched by a substring of the lower-cased
+		    string. One of:
+		    - "ap"   or "tm" : allocation (tabular matrix) problem, AP (TM).
+		    - "cmls" or "rp" : constrained-model least squares (regression
+		                       problem); both C and M are required.
+		    - ""     or other: general problem (C and/or M supplied).
 
 		C, S, M : real matrix
-		    Blocks of the constraint matrix A = [C | S; M | Q].
+		    Blocks of A; a missing block is a zero block of conformable size.
 
 		Q : real matrix
 		    Residual slack matrix of the M rows (r > 1); J(0,0,.) by default.
 
 		b : real colvector
-		    Right-hand side vector. Must have as many rows as A. Required.
+		    Right-hand side, with as many rows as A. Required. With
+		    zero_diagonal, it holds the C and M rows only (the zeros of the
+		    diagonal rows are appended).
 
 		m, p : real scalar
-		     Dimensions of X ∈ ℝ^{m×p}: required for "ap"; for other problems
-		     they only shape x (m·p must equal the number of columns).
+		    Dimensions of X ∈ ℝ^{m×p}: required for "ap"; for other problems,
+		    they only shape x (m·p must match the number of columns).
 
 		i, j : real scalar, default = 1
-		    Grouping sizes for row and column sum constraints in AP problems.
+		    Group sizes of the row and column sums in AP problems (each sum
+		    covers i consecutive rows or j consecutive columns of X).
 
 		zero_diagonal : real scalar
 		    If 1, appends the rows x_kk = 0 to M (all rows are kept: a known
@@ -271,7 +292,7 @@ mata set matastrict on
 		Returns
 		----
 		N/A, updates this.A, this.A_base, this.C_idx, this.S_idx, this.b and
-		             the fit specification
+		the fit specification
 	*/
 	`RS' M_flag, k, n_col, n_mp, ap, zd
 	`RM' row_groups, col_groups, M_diag, C, S, M, Q
@@ -306,7 +327,7 @@ mata set matastrict on
 			          "j = " + strofreal(j) + ".\n")
 			exit(503)
 		}
-		/* construct the C block using Kronecker product                      */
+		/* the row- and column-sum rows of X (Kronecker products)          */
 		row_groups = (I(trunc(m / i)) # J(1, i, 1)) # J(1, p, 1)
 		col_groups =  J(1, m, 1) # (I(trunc(p / j)) # J(1, j, 1))
 		if (rows(C) & cols(C)) {
@@ -325,6 +346,15 @@ mata set matastrict on
 			M_diag = J(min((m, p)),m * p,0)
 			for (k = 1; k <= min((m, p)); k++) {
 				M_diag[k, (k - 1) * p + k] = 1
+			}
+			/* b holds the C and M rows only; the zeros are appended here    */
+			if (rows(this.b) != rows(C) + (M_flag ? 0 : rows(M))) {
+				errprintf("b must have " +
+				          strofreal(rows(C) + (M_flag ? 0 : rows(M))) +
+				          " rows (C and M; the " + strofreal(min((m, p))) +
+				          " zero-diagonal rows are appended), got " +
+				          strofreal(rows(this.b)) + ".\n")
+				exit(503)
 			}
 			M      = M_flag ? M_diag : M \ M_diag
 			this.b = this.b[1::min((rows(C), rows(this.b)))]                  \
@@ -423,7 +453,9 @@ mata set matastrict on
 
 		(void) solve()
 
-		Solve the Convex Least Squares Programming (CLSP) problem (α = 1).
+		This method estimates the CLSP problem at α = 1 (Step 1, then Step 2
+		if final = 1) and computes the condition numbers, the goodness of fit
+		and the sensitivity bands.
 
 		Parameters:
 		----
@@ -440,7 +472,7 @@ mata set matastrict on
 
 		rcond : real scalar
 		    Relative singular-value cutoff of A_k: 0 for sqrt(max(rows, cols)·ε)
-		    (default), −1 for `tolerance`, or a number in (0, 1); . keeps the
+		    (default), −1 for `tolerance` or a number in (0, 1); . keeps the
 		    stored value.
 
 		tolerance, iteration_limit, final : real scalar
@@ -499,6 +531,8 @@ mata set matastrict on
 		          "[0, 1).\n")
 		exit(198)
 	}
+	// kept for the refits of corr() (.: the internal cutoff)
+	this.cond_tolerance = cond_tolerance
 
 	// (A), (b) Construct a conformable canonical form for the CLSP estimator
 	if ((rows(C) & cols(C)) | (rows(M) & cols(M)) | (m < . & p < .)) {
@@ -565,14 +599,23 @@ mata set matastrict on
 	}
 	if (slack_sign < .)  this.slack_sign = slack_sign
 	if (scale      < .)  this.scale      = scale
-	if (rows(this.Z) != cols(this.Z) | rows(this.Z) != n_col               |
-	    ! this.allclose(this.Z, this.Z',          this.tolerance)          |
-	    ! this.allclose(this.Z * this.Z, this.Z,  this.tolerance)) {
+	if (rows(this.Z) != cols(this.Z) | rows(this.Z) != n_col) {
 		errprintf("Matrix Z must be symmetric, idempotent and match the "      +
 		          "number of columns in A: expected ("                         +
 		          strofreal(n_col) + ", " + strofreal(n_col) + "), got ("      +
 		          strofreal(rows(this.Z)) + ", "                               +
 		          strofreal(cols(this.Z)) + ").\n")
+		exit(503)
+	}
+	/* the test is absolute (rtol = 0), since the entries of a projector are
+	   at most 1 in absolute value; rtol = 1e-5 accepted e.g. Z = 0.999995
+	   with tolerance(1e-12)                                                 */
+	if (! this.allclose(this.Z, this.Z',          this.tolerance, 0)       |
+	    ! this.allclose(this.Z * this.Z, this.Z,  this.tolerance, 0)) {
+		errprintf("Matrix Z must be symmetric, idempotent and match the "      +
+		          "number of columns in A: Z is (" + strofreal(n_col) + ", "   +
+		          strofreal(n_col) + ") but not symmetric and idempotent "     +
+		          "(within tolerance).\n")
 		exit(503)
 	}
 	// (x_lb), (x_ub) Bounds on x and, if signed, on the S-block slacks
@@ -682,11 +725,13 @@ mata set matastrict on
 		                                      sv[selectindex(keep)]))
 		if (! this.rank) u0 = J(cols(this.A),1,0)
 		this.zhat0 = d :* u0
-		// solve the bounded least-squares problem on A_k (BVLS); the bound
-		// tolerance tolerance·max(1, max|b| / max|A·Z|) is in the units of z
-		// and converted to u (divided by d)
+		// bounded least squares on A_k (BVLS); the bound tolerance
+		// tol_b = tolerance·s_z, s_z = max|b| / max|A·Z| (1 if b = 0), is in
+		// the units of z (divided by d for u) and has no floor of 1, so that
+		// a table in units of 1e-9 is fitted as in units of 1
 		a_max = rows(AZ) & cols(AZ) ? max(abs(AZ)) : 0
-		s_z   = max((1, max((abs(this.b) \ 0)) / (a_max > 0 ? a_max : 1)))
+		s_z   = max((abs(this.b) \ 0)) / (a_max > 0 ? a_max : 1)
+		if (s_z >= . | s_z <= 0) s_z = 1
 		if (bounded) {
 			free  = diagonal(this.Z) :> 0.5
 			tol_b = this.tolerance * s_z :/ d
@@ -735,15 +780,17 @@ mata set matastrict on
 		s_u    = max((abs(u_hat) \ 0))
 		if (! (s_u > 0 & s_u < .)) s_u = max((abs(u0) \ 0))
 		if (! (s_u > 0 & s_u < .)) s_u = 1
+		// objective of zhat, which is feasible: z must not be worse
 		d_u    = this.clip(u_hat, lb_u, ub_u) - u0
-		f_hat  = d_u' * d_u                            // zhat is feasible, so
+		f_hat  = d_u' * d_u
 		f_tol  = sqrt(this.tolerance)                                          *
-		         max((f_hat, this.tolerance * (s_u + s_u^2)))  // z must not be
-		this.tol_v = sqrt(this.tolerance) * s_u        // worse; bounds (in u)
+		         max((f_hat, this.tolerance * (s_u + s_u^2)))
+		this.tol_v = sqrt(this.tolerance) * s_u        // bounds (in u)
 		tol_a  = this.tolerance       * s_u
 		tol_ve = sqrt(this.tolerance) * f_b            // ‖A_k·z − w*‖₂ (in b)
 		tol_ae = this.tolerance       * f_b
-		// anchor: a feasible u0 has an objective of 0, i.e. is optimal
+		// anchor: u0 (clipped to the bounds) is the minimizer if it is
+		// feasible within tolerance·s_u (bounds, V_k'·u) and tolerance·f
 		u_c    = this.clip(u0, lb_u, ub_u)
 		e_b    = max((lb_u - u0 \ u0 - ub_u \ 0))
 		e_w    = max((norm(A_k * u0 - w), norm(A_k * u_c - w)))
@@ -755,8 +802,8 @@ mata set matastrict on
 			z_fin       = u_c
 			this.solver = "none (anchor feasible)"
 		} else {
-			// the exact minimizer: dual semismooth Newton,
-			// V_k'·u = V_k'·u_hat
+			// otherwise, the exact minimizer by the dual semismooth Newton
+			// method on V_k'·u = V_k'·u_hat (equivalent to A_k·u = w*)
 			this.solver = "dual Newton (Mata)"
 			ok = this.step2(V_k', V_k' * u_hat, u0, lb_u, ub_u, s_u, u_hat,
 			                z_fin, reason)
@@ -853,13 +900,13 @@ mata set matastrict on
 
 		Compute the structural correlogram of the CLSP constraint system.
 
-		This method performs a row-deletion sensitivity analysis on the
-		canonical constraint matrix [C | S], denoted as C_canon, and evaluates
-		the marginal effect of each constraint row on numerical stability,
-		angular alignment, and estimator sensitivity. Each deletion is followed
-		by a refit with the fitted settings (final, r, rcond, Z, tolerance,
-		iteration_limit, bounds, slack_sign, scale), i.e. k refits for k
-		constraint rows; refits whose Step 1 did not converge or whose Step 2
+		This method deletes each row of the canonical constraint matrix
+		C_canon = [C, S, 0] in turn and refits the model with the fitted
+		settings (final, r, rcond, Z, tolerance, iteration_limit,
+		cond_tolerance, bounds, slack_sign, scale), i.e. k refits for k
+		constraint rows. It reports the row-wise RMSA together with the
+		changes of the condition numbers, of the NRMSE and of the norms of
+		zhat, z and x. Refits whose Step 1 did not converge or whose Step 2
 		fell back to zhat are counted and reported by one summary note.
 
 		Parameters:
@@ -906,7 +953,7 @@ mata set matastrict on
 		this.rmsa = k < 2 ? . : sqrt(2 / k / (k - 1) * rc)
 	}
 
-	// (RMSA) Constraint-wise RMSA, changes in condition numbers, and GoF
+	// (RMSA) Constraint-wise RMSA, changes in condition numbers and GoF
 	if (rows(this.rmsa_i) != k | cols(this.rmsa_i) != 1 | reset) {
 		this.rmsa_i       = J(k,1,.); this.rmsa_dkappaC = J(k,1,.)
 		this.rmsa_dkappaB = J(k,1,.); this.rmsa_dkappaA = J(k,1,.)
@@ -1191,11 +1238,17 @@ mata set matastrict on
 		bvls(A, b, lb, ub, free, tol, limit, U, tol_b, z, fixed, fixed_at, ...)
 		                      -  -
 		min ‖b − A·z‖₂ s.t. lb ≤ z ≤ ub (bounded-variable least squares,
-		Lawson–Hanson / Stark–Parker), verified by the KKT conditions of the
-		gradient per unit length of each column (relative to the longest one);
-		the least-squares steps are solved in the basis U of the range of A.
-		If the active set does not converge, the last feasible estimate is kept
-		with a note (pyclsp and rclsp fall back to a solver-based BVLS).
+		Lawson–Hanson / Stark–Parker) on the variables with free = 1 (the
+		others stay at 0). The least-squares steps are solved in the basis U
+		of the range of A, and the result is verified by the KKT conditions of
+		the gradient per unit length of each column (relative to the longest
+		one) within tol_g = tolerance·min(max(1, ‖A'·b‖_∞), ‖A‖_F·‖b‖₂)
+		(‖A‖_F² if b = 0).
+		Beyond iteration_limit passes, the active set is continued for up to
+		10·n more passes; if it converges, the status is "bvls fallback" (with
+		a note). A cycle, a failed KKT check or the last pass keep the last
+		feasible estimate with a note (pyclsp and rclsp fall back to a
+		solver-based BVLS).
 
 		returns: z, fixed, fixed_at, status and the KKT error e_z
 	*/
@@ -1331,28 +1384,31 @@ mata set matastrict on
 		--
 		ok = `RS' step2(B, c, u0, lb, ub, s_u, u_r, u, reason)
 		                      -  -
-		min ‖u − u0‖₂² s.t. B·u = c, lb ≤ u ≤ ub (B with orthonormal rows;
-		u_r, here u_hat, a feasible point with B·u_r = c),
-		solved exactly by a semismooth Newton method on the dual: for the
-		multipliers λ, u(λ) = clip(u0 − B'·λ, lb, ub) is within the bounds, the
-		dual function is concave with the gradient F(λ) = B·u(λ) − c. The
-		direction is the regularized Newton step (B_F·B_F' + μ·I)⁻¹·F on the
-		free set, μ = min(1, ‖F‖/s_0) with s_0 = max(s_u, ‖u0‖_∞) (a singular
-		B_F·B_F', e.g. a solution on the bounds, still gives a direction; near
-		the solution, μ → 0 and it is the Newton step), and the step is its
-		exact maximizer along the direction (the dual is piecewise quadratic:
-		a flat segment is crossed to its breakpoint), safeguarded by an Armijo
-		backtracking and a gradient step (a step that leaves λ unchanged is
-		rejected). If λ stalls (when |u|, |u0| ≫ its own accuracy, rounding
-		can lose the digits of u), the program is solved in the primal on the
-		face of λ, anchored at u_r: u_F = u_r,F + B_F⁺·r + N·N'·(u0_F − u_r,F),
-		r = c − B·(u_A; u_r,F), N a basis of null(B_F), kept if ‖F‖ shrinks.
-		Converged at ‖F‖ ≤ 1e-12·s_u; an exit at ‖F‖ ≤ 1e-6·s_u is left to
-		the verification of the caller. The minimizer is unique, so F(λ) = 0
-		gives the solution of the program. (If |u0| exceeds |u| by ~1/ε,
-		binary64 cannot separate the feasible points by ‖u − u0‖² nor sign
-		their KKT multipliers: the face solve is then optimal on its face
-		only.) A missing value in u0, c, u_r or B fails at once.
+		min ‖u − u0‖₂² s.t. B·u = c, lb ≤ u ≤ ub, where B has orthonormal rows
+		and u_r (here u_hat) is a feasible point with B·u_r = c. The program is
+		solved exactly by a semismooth Newton method on its dual: for the
+		multipliers λ, u(λ) = clip(u0 − B'·λ, lb, ub) satisfies the bounds,
+		and the dual function is concave with the gradient F(λ) = B·u(λ) − c.
+		The minimizer is unique, so F(λ) = 0 gives the solution.
+		- Direction: the regularized Newton step (B_F·B_F' + μ·I)⁻¹·F on the
+		  free set, μ = min(1, ‖F‖/s_0), s_0 = max(s_u, ‖u0‖_∞); a singular
+		  B_F·B_F' (e.g. a solution on the bounds) still gives a direction,
+		  and μ → 0 near the solution.
+		- Step: the exact maximizer of the piecewise quadratic dual along the
+		  direction (exact_step(); a flat segment is crossed to its
+		  breakpoint), safeguarded by an Armijo backtracking and a gradient
+		  step; a step that leaves λ unchanged is rejected.
+		- Face solve: if λ stalls (when |u|, |u0| ≫ its own accuracy, rounding
+		  can lose the digits of u), the program is solved in the primal on
+		  the face of λ, anchored at u_r: u_F = u_r,F + B_F⁺·r +
+		  N·N'·(u0_F − u_r,F), r = c − B·(u_A; u_r,F), N a basis of null(B_F);
+		  the result is kept if ‖F‖ shrinks.
+		- Exit: converged at ‖F‖ ≤ 1e-12·s_u; an exit at ‖F‖ ≤ 1e-6·s_u is
+		  left to the verification of the caller. If |u0| exceeds |u| by
+		  ~1/ε, binary64 separates neither the feasible points by ‖u − u0‖²
+		  nor the signs of their KKT multipliers: the face solve is then
+		  optimal on its face only.
+		- A missing value in u0, c, u_r or B fails at once.
 
 		returns: (1 if converged, else 0 with a reason)                  (1 x 1)
 	*/
@@ -1452,15 +1508,15 @@ mata set matastrict on
 		--
 		t = `RS' exact_step(v, w, lb, ub, p)
 		                             -  -
-		maximizer t > 0 of the concave φ(t) = g(λ + t·d), φ'(0) = p > 0: with
-		z(t) = v − t·w (w = B'·d), φ'(t) = p + w'·(clip(z(t)) − clip(v)) is
-		continuous, nonincreasing and linear between the breakpoints (z_i at
-		a finite lb_i < ub_i; a fixed lb_i = ub_i or an unbounded side,
-		±maxdouble(), has none). A bisection over the sorted breakpoints, with
-		φ' evaluated exactly, finds the piece of the root, on which
-		φ'' = −Σ w_i² over the i free there is computed exactly and the linear
-		equation solved; t ≤ t_cap (beyond it, the breakpoints are dropped)
-		and a numerically empty piece is stepped over
+		maximizer t > 0 of the concave φ(t) = g(λ + t·d), φ'(0) = p > 0, for
+		the dual function g of step2(). With z(t) = v − t·w (w = B'·d),
+		φ'(t) = p + w'·(clip(z(t)) − clip(v)) is continuous, nonincreasing and
+		linear between the breakpoints (z_i at a finite lb_i < ub_i; a fixed
+		lb_i = ub_i or an unbounded side, ±maxdouble(), has none). A bisection
+		over the sorted breakpoints, with φ' evaluated exactly, finds the
+		piece of the root; on it, φ'' = −Σ w_i² over the free i is computed
+		exactly and the linear equation solved. t ≤ t_cap (larger breakpoints
+		are dropped), and a numerically empty piece is stepped over.
 
 		returns: (t, or . if none is found)                              (1 x 1)
 	*/
@@ -1477,11 +1533,13 @@ mata set matastrict on
 	T     = J(0,1,.)
 	if (length(il)) T = T \ ((v[il] - lb[il]) :/ w[il])
 	if (length(iu)) T = T \ ((v[iu] - ub[iu]) :/ w[iu])
-	if (rows(T)) T = select(T, (T :> 0) :& (T :<= t_cap))  // (an overflow
-	if (rows(T)) T = uniqrows(T)                       // is missing) sorted,
-	lo    = 0                                          // ties merged
-	hi    = rows(T) + 1                                // φ'(T[lo]) > 0,
-	while (hi - lo > 1) {                              // φ'(T[hi]) ≤ 0
+	// the breakpoints in (0, t_cap] (an overflow is missing), sorted, ties
+	// merged; the bisection keeps φ'(T[lo]) > 0 and φ'(T[hi]) ≤ 0
+	if (rows(T)) T = select(T, (T :> 0) :& (T :<= t_cap))
+	if (rows(T)) T = uniqrows(T)
+	lo    = 0
+	hi    = rows(T) + 1
+	while (hi - lo > 1) {
 		j = floor((lo + hi) / 2)
 		if (p + w' * (this.clip(v - T[j] * w, lb, ub) - u_c) > 0) lo = j
 		else                                                     hi = j
@@ -1530,7 +1588,8 @@ mata set matastrict on
 	obj.quiet   = 1                                    // notes are summarized
 	obj.solve("", J(0,0,.), J(0,0,.), J(0,0,.), b, ., ., ., ., .,
 	          this.r_max, J(0,0,.), this.rcond, this.tolerance,
-	          this.iteration_limit, this.final, ., this.x_lb, this.x_ub,
+	          this.iteration_limit, this.final, this.cond_tolerance,
+	          this.x_lb, this.x_ub,
 	          this.slack_sign, this.scale)
 }
 
@@ -1697,28 +1756,31 @@ mata set matastrict on
 	return(sqrt(sum(X:^2)))
 }
 
-`RS' CLSPL2::allclose(`RM' a, `RM' b, `RS' atol)                   /* private */
+`RS' CLSPL2::allclose(`RM' a, `RM' b, `RS' atol, |`RS' rtol)      /* private */
 {
 	/*
 		--
-		ok = `RS' allclose(a, b, atol)
+		ok = `RS' allclose(a, b, atol[, rtol])
 		                      -  -
-		numpy.allclose: |a − b| ≤ atol + 1e-5·|b|
+		numpy.allclose: |a − b| ≤ atol + rtol·|b| (rtol = 1e-5 by default)
 
 		returns: (0 or 1)                                                (1 x 1)
 	*/
+	if (rtol >= .) rtol = 1e-5
 	if (rows(a) != rows(b) | cols(a) != cols(b)) return(0)
 	if (! rows(a) | ! cols(a))                   return(1)
-	return(all(abs(a - b) :<= atol :+ 1e-5 * abs(b)))
+	return(all(abs(a - b) :<= atol :+ rtol * abs(b)))
 }
 
 `RS' CLSPL2::cond(`RM' X, |`SS' n, `RS' tol)                       /* private */
 {
 	/*
 		--
-		kappaA = `RS' cond(X)
+		c = `RS' cond(X[, n, tol])
 		                      -  -
-		Compute a custom condition number using the singular values of X
+		condition number σ_max / σ_min over the singular values σ > tol·σ_max
+		of X (tol = 1e-14 by default; n other than "e": the Frobenius-norm
+		condition number over the same singular values)
 
 		returns: (c)                                                     (1 x 1)
 	*/
@@ -1767,9 +1829,9 @@ mata set matastrict on
 {
 	/*
 		--
-		this.b = `RM' this.rnorm_(n)
+		b = `RV' rnorm_(n)
 		                      -  -
-		normal (Gaussian) pseudorandom variates
+		standard normal pseudorandom variates
 
 		returns: (X)                                                     (n x 1)
 	*/
@@ -1780,9 +1842,9 @@ mata set matastrict on
 {
 	/*
 		--
-		this.b = `RM' this.runif_(n)
+		b = `RV' runif_(n)
 		                      -  -
-		matrix of uniformly distributed pseudorandom numbers
+		uniform pseudorandom variates between −1 and 1
 
 		returns: (X)                                                     (n x 1)
 	*/
@@ -1793,9 +1855,9 @@ mata set matastrict on
 {
 	/*
 		--
-		this.b = `RM' this.rlapl_(n)
+		b = `RV' rlapl_(n)
 		                      -  -
-		Laplace pseudorandom variates
+		Laplace pseudorandom variates (location 0, scale 1)
 
 		returns: (X)                                                     (n x 1)
 	*/
@@ -1811,9 +1873,9 @@ mata set matastrict on
 		version of the library, checked by clspl2, tmpinvl2 and lppinvl2 when
 		they load (an older lclspl2.mlib has another interface of CLSPL2)
 
-		returns: "2.0.0"                                                 (1 x 1)
+		returns: "2.0.1"                                                 (1 x 1)
 	*/
-	return("2.0.0")
+	return("2.0.1")
 }
 end
 

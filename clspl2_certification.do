@@ -57,7 +57,7 @@ assert abs(e(residual) - 0.08878129330834988) < 1e-7
 assert "`e(step1)'" == "converged"
 assert e(n_fixed) == 4
 
-* sample (if, in and missing values select the rows)
+* sample (if and missing values select the rows)
 clear
 quietly set obs 4
 generate double c4 = 1
@@ -101,4 +101,38 @@ assert colsof(e(rmsa_dx)) == 1 & rowsof(e(rmsa_dx)) == 2
 * errors (an unknown option)
 capture clspl2 general, c(C6) b(b6) auditbogus
 assert _rc == 198
+* 2.0.1: a surplus b() entry with zerodiagonal is an error
+matrix b9 = (1 \ 1 \ 1 \ 1 \ 999)
+capture clspl2 ap, b(b9) m(2) p(2) zerodiagonal
+assert _rc == 503
+
+* 2.0.1: estat corr refits with the condtolerance() of the fit
+matrix C9 = (1, 0, 0 \ 0, 1e-8, 0 \ 0, 0, 1e-10)
+matrix b10 = (1 \ 1 \ 1)
+quietly clspl2 general, c(C9) b(b10) condtolerance(1e-6)
+quietly estat corr
+assert reldif(el(e(rmsa_dkappaA), 1, 1), 99) < 1e-8
+assert abs(el(e(rmsa_dkappaA), 2, 1)) < 1e-8 &  ///
+    abs(el(e(rmsa_dkappaA), 3, 1)) < 1e-8
+
+* 2.0.1: the projector check is absolute (a relative 1e-5 accepted 0.999995)
+matrix C10 = (1)
+matrix b11 = (1)
+matrix Z10 = (0.999995)
+capture clspl2 general, c(C10) b(b11) z(Z10) tolerance(1e-12)
+assert _rc == 503
+
+* 2.0.1: a bounded fit does not depend on the units
+matrix C11 = (1, 2, 0, 1, 3, 1 \ 0, 1, 1, 2, 1, 0 \  ///
+    2, 0, 1, 1, 0, 1 \ 1, 1, 2, 0, 1, 2)
+matrix b12 = C11 * (1 \ -1 \ 2 \ -0.5 \ 1 \ 0.3)
+quietly clspl2 general, c(C11) b(b12) lowerbound(0)
+matrix x_u = e(x)
+foreach s in 1e-9 1e9 {
+    matrix b13 = b12 * `s'
+    quietly clspl2 general, c(C11) b(b13) lowerbound(0)
+    matrix x_s = e(x) / `s'
+    assert mreldif(x_s, x_u) < 1e-8
+}
+
 di as res _n "clspl2: all certification checks passed"

@@ -1,18 +1,18 @@
-*! version 2.0.0  27nov2026  I I Bolotov
+*! version 2.0.1  02dec2026  I I Bolotov
 program define clspl2, eclass byable(recall)
 	version 15.1
 	/*
-		Convex Least Squares Programming (CLSP) is a modular two-step estimator
-		for solving underdetermined, ill-posed, or structurally constrained
-		least-squares problems. It combines pseudoinverse-based estimation,
-		optionally with bounds on the unknowns and signed slack variables
-		enforced by bounded-variable least squares, with a verified convex
-		correction. The current implementation limits the second step to the
-		Ridge case (α = 1), solved exactly in Mata, and follows the methodology
-		of pyclsp 5.0.0. The package also provides numerical stability analysis
-		and CLSP-specific diagnostics, including partial R^2, normalized RMSE
-		(NRMSE), bootstrap or Monte Carlo t-tests for mean NRMSE, and
-		condition-number-based sensitivity bands.
+		Convex Least Squares Programming (CLSP) is a two-step estimator for
+		underdetermined, ill-posed or structurally constrained least-squares
+		problems. Step 1 computes a pseudoinverse estimate, with bounds on the
+		unknowns and signed slacks enforced by bounded-variable least squares;
+		Step 2 selects, among the solutions with the same fit, the one closest
+		to the pseudoinverse estimate in the L2 norm (the Ridge case, α = 1),
+		solved exactly in Mata and verified. All rows are least-squares rows;
+		only the bounds and the slack signs are enforced exactly. The command
+		follows the methodology of pyclsp 5.0.0 and reports condition numbers,
+		partial R², the normalized RMSE (NRMSE), bootstrap or Monte Carlo
+		t-tests on the NRMSE and condition-weighted sensitivity bands.
 
 		Author: Ilya Bolotov, MBA, Ph.D.
 		Date: 27 November 2026
@@ -239,7 +239,8 @@ program define _post, eclass
 	foreach  s   in    iteration_limit r r_max rcond tolerance alpha rank	///
 					   rho residual kappaC kappaB kappaA r2_partial nrmse	///
 					   nrmse_partial slack_sign scale n_fixed tol_v			///
-					   kkt_error bound_error eq_error m p i j zero_diagonal   {
+					   kkt_error bound_error eq_error m p i j zero_diagonal	///
+					   cond_tolerance                                         {
 		_store  `s',   r(e) t(scalar)
 	}
 	foreach  s   in    cmdline cmd estat_cmd  title                         ///
@@ -365,13 +366,13 @@ end
 
 program define _read, sclass
 	version 15.1
-	// scalars, macros, and matrices in e()
+	// scalars, macros and matrices in e()
 	mata: CLSP =  CLSPL2()
 	foreach  s   in    iteration_limit r r_max rcond tolerance alpha rank	///
 					   rho residual kappaC kappaB kappaA rmsa rmsa_failures	///
 					   r2_partial nrmse nrmse_partial slack_sign scale		///
 					   n_fixed tol_v kkt_error bound_error eq_error m p i j	///
-					   zero_diagonal nrmse_ttest_failures                     {
+					   zero_diagonal nrmse_ttest_failures cond_tolerance      {
 		cap mata: CLSP.`s'     =  (tmp=st_numscalar("e(`s')")) != J(0,0,.)  ///
 			                      ? tmp : .
 	}
@@ -400,7 +401,7 @@ program define _reorder, eclass
 	version 15.1
 	loc rows =  e(C_idx)[1, 1]
 	loc cols =  e(C_idx)[1, 2]
-	// scalars, macros, and matrices in e()
+	// scalars, macros and matrices in e()
 	foreach  s   in    N iteration_limit r r_max rcond tolerance alpha rank	///
 					   rho residual kappaC kappaB kappaA rmsa rmsa_failures	///
 					   r2_partial nrmse nrmse_partial nrmse_ttest_failures	///
@@ -488,7 +489,7 @@ program define _store, sclass
 	syntax name, Result(string) Type(string)
 	loc result =             substr(strlower("`result'"),             1, 1)
 	loc type   =          strproper(strlower("`type'"                    ))
-	// scalars, macros, and matrices in e() and r()
+	// scalars, macros and matrices in e() and r()
 	mata:     st_local("_fun",     ("numscalar",   "global",  "matrix"   )[ ///
 		               selectindex(("Scalar",      "Macro",   "Matrix"   )  ///
 		                           :==                          "`type'")])
@@ -580,7 +581,7 @@ end
 version 15.1
 cap mata: st_local("v", clspl2_version())
 if _rc {
-	di as err "lclspl2.mlib 2.0.0 or later not found; install clspl2 from "	///
+	di as err "lclspl2.mlib 2.0.1 or later not found; install clspl2 from "	///
 			  "SSC and type {bf:mata mlib index}"
 	exit 3499
 }
@@ -631,4 +632,3 @@ mata set matastrict on
     else             return(fixed)
 }
 end
-* an extra line to even the total number
