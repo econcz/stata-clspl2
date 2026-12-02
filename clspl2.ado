@@ -1,4 +1,4 @@
-*! version 2.0.0  27nov2026  I I Bolotov
+*! version 2.0.1  02dec2026  I I Bolotov
 program define clspl2, eclass byable(recall)
 	version 15.1
 	/*
@@ -239,7 +239,8 @@ program define _post, eclass
 	foreach  s   in    iteration_limit r r_max rcond tolerance alpha rank	///
 					   rho residual kappaC kappaB kappaA r2_partial nrmse	///
 					   nrmse_partial slack_sign scale n_fixed tol_v			///
-					   kkt_error bound_error eq_error m p i j zero_diagonal   {
+					   kkt_error bound_error eq_error m p i j zero_diagonal	///
+					   cond_tolerance                                         {
 		_store  `s',   r(e) t(scalar)
 	}
 	foreach  s   in    cmdline cmd estat_cmd  title                         ///
@@ -371,7 +372,7 @@ program define _read, sclass
 					   rho residual kappaC kappaB kappaA rmsa rmsa_failures	///
 					   r2_partial nrmse nrmse_partial slack_sign scale		///
 					   n_fixed tol_v kkt_error bound_error eq_error m p i j	///
-					   zero_diagonal nrmse_ttest_failures                     {
+					   zero_diagonal nrmse_ttest_failures cond_tolerance      {
 		cap mata: CLSP.`s'     =  (tmp=st_numscalar("e(`s')")) != J(0,0,.)  ///
 			                      ? tmp : .
 	}
@@ -580,7 +581,7 @@ end
 version 15.1
 cap mata: st_local("v", clspl2_version())
 if _rc {
-	di as err "lclspl2.mlib 2.0.0 or later not found; install clspl2 from "	///
+	di as err "lclspl2.mlib 2.0.1 or later not found; install clspl2 from "	///
 			  "SSC and type {bf:mata mlib index}"
 	exit 3499
 }

@@ -1,4 +1,4 @@
-* version 2.0.0  27nov2026
+* version 2.0.1  02dec2026
 
 version 15.1
 clear all
@@ -23,7 +23,7 @@ mata set matastrict on
 		     rank, final, alpha, rho, residual, kappaC, kappaB, kappaA,      ///
 		     rmsa, rmsa_failures, r2_partial, nrmse, nrmse_partial,          ///
 		     nrmse_ttest_failures, seed, m, p, i, j, zero_diagonal, tol_v,   ///
-		     kkt_error, bound_error, eq_error, n_fixed
+		     kkt_error, bound_error, eq_error, n_fixed, cond_tolerance
 		`SS' problem, distribution, step1, rho_source, final_status,       ///
 		     solver, retry, polish, nrmse_ttest_key
 		`RV' b, x_lb, x_ub, zhat, zhat0, sv_discarded, fixed, fixed_at, z, ///
@@ -164,6 +164,7 @@ mata set matastrict on
 	this.zero_diagonal        =                                0
 	this.rcond                = /* cutoff (0: default)      */ 0
 	this.tolerance            =                                sqrt(epsilon(1))
+	this.cond_tolerance       = /* cutoff of kappa (.: 1e-14)*/ .
 	this.iteration_limit      = /* limit  of iterations     */ 50
 	this.x_lb                 = /* lower bounds on x        */ J(0,1,.)
 	this.x_ub                 = /* upper bounds on x        */ J(0,1,.)
@@ -325,6 +326,15 @@ mata set matastrict on
 			M_diag = J(min((m, p)),m * p,0)
 			for (k = 1; k <= min((m, p)); k++) {
 				M_diag[k, (k - 1) * p + k] = 1
+			}
+			/* b holds the C and M rows only; the zeros are appended here    */
+			if (rows(this.b) != rows(C) + (M_flag ? 0 : rows(M))) {
+				errprintf("b must have " +
+				          strofreal(rows(C) + (M_flag ? 0 : rows(M))) +
+				          " rows (C and M; the " + strofreal(min((m, p))) +
+				          " zero-diagonal rows are appended), got " +
+				          strofreal(rows(this.b)) + ".\n")
+				exit(503)
 			}
 			M      = M_flag ? M_diag : M \ M_diag
 			this.b = this.b[1::min((rows(C), rows(this.b)))]                  \
@@ -499,6 +509,8 @@ mata set matastrict on
 		          "[0, 1).\n")
 		exit(198)
 	}
+	// kept for the refits of corr() (.: the internal cutoff)
+	this.cond_tolerance = cond_tolerance
 
 	// (A), (b) Construct a conformable canonical form for the CLSP estimator
 	if ((rows(C) & cols(C)) | (rows(M) & cols(M)) | (m < . & p < .)) {
@@ -565,14 +577,23 @@ mata set matastrict on
 	}
 	if (slack_sign < .)  this.slack_sign = slack_sign
 	if (scale      < .)  this.scale      = scale
-	if (rows(this.Z) != cols(this.Z) | rows(this.Z) != n_col               |
-	    ! this.allclose(this.Z, this.Z',          this.tolerance)          |
-	    ! this.allclose(this.Z * this.Z, this.Z,  this.tolerance)) {
+	if (rows(this.Z) != cols(this.Z) | rows(this.Z) != n_col) {
 		errprintf("Matrix Z must be symmetric, idempotent and match the "      +
 		          "number of columns in A: expected ("                         +
 		          strofreal(n_col) + ", " + strofreal(n_col) + "), got ("      +
 		          strofreal(rows(this.Z)) + ", "                               +
 		          strofreal(cols(this.Z)) + ").\n")
+		exit(503)
+	}
+	/* an absolute test (rtol = 0): the entries of a projector are at most 1
+	   in absolute value, and rtol = 1e-5 accepted, e.g. Z = 0.999995 for
+	   tolerance(1e-12)                                                      */
+	if (! this.allclose(this.Z, this.Z',          this.tolerance, 0)       |
+	    ! this.allclose(this.Z * this.Z, this.Z,  this.tolerance, 0)) {
+		errprintf("Matrix Z must be symmetric, idempotent and match the "      +
+		          "number of columns in A: Z is (" + strofreal(n_col) + ", "   +
+		          strofreal(n_col) + ") but not symmetric and idempotent "     +
+		          "(within tolerance).\n")
 		exit(503)
 	}
 	// (x_lb), (x_ub) Bounds on x and, if signed, on the S-block slacks
@@ -683,10 +704,12 @@ mata set matastrict on
 		if (! this.rank) u0 = J(cols(this.A),1,0)
 		this.zhat0 = d :* u0
 		// solve the bounded least-squares problem on A_k (BVLS); the bound
-		// tolerance tolerance·max(1, max|b| / max|A·Z|) is in the units of z
-		// and converted to u (divided by d)
+		// tolerance tolerance·max|b| / max|A·Z| is in the units of z (1 if
+		// b = 0) and converted to u (divided by d); no floor of 1, so that a
+		// table in units of 1e-9 is fitted as in units of 1
 		a_max = rows(AZ) & cols(AZ) ? max(abs(AZ)) : 0
-		s_z   = max((1, max((abs(this.b) \ 0)) / (a_max > 0 ? a_max : 1)))
+		s_z   = max((abs(this.b) \ 0)) / (a_max > 0 ? a_max : 1)
+		if (s_z >= . | s_z <= 0) s_z = 1
 		if (bounded) {
 			free  = diagonal(this.Z) :> 0.5
 			tol_b = this.tolerance * s_z :/ d
@@ -1530,7 +1553,8 @@ mata set matastrict on
 	obj.quiet   = 1                                    // notes are summarized
 	obj.solve("", J(0,0,.), J(0,0,.), J(0,0,.), b, ., ., ., ., .,
 	          this.r_max, J(0,0,.), this.rcond, this.tolerance,
-	          this.iteration_limit, this.final, ., this.x_lb, this.x_ub,
+	          this.iteration_limit, this.final, this.cond_tolerance,
+	          this.x_lb, this.x_ub,
 	          this.slack_sign, this.scale)
 }
 
@@ -1697,19 +1721,20 @@ mata set matastrict on
 	return(sqrt(sum(X:^2)))
 }
 
-`RS' CLSPL2::allclose(`RM' a, `RM' b, `RS' atol)                   /* private */
+`RS' CLSPL2::allclose(`RM' a, `RM' b, `RS' atol, |`RS' rtol)      /* private */
 {
 	/*
 		--
-		ok = `RS' allclose(a, b, atol)
+		ok = `RS' allclose(a, b, atol[, rtol])
 		                      -  -
-		numpy.allclose: |a − b| ≤ atol + 1e-5·|b|
+		numpy.allclose: |a − b| ≤ atol + rtol·|b| (rtol = 1e-5 by default)
 
 		returns: (0 or 1)                                                (1 x 1)
 	*/
+	if (rtol >= .) rtol = 1e-5
 	if (rows(a) != rows(b) | cols(a) != cols(b)) return(0)
 	if (! rows(a) | ! cols(a))                   return(1)
-	return(all(abs(a - b) :<= atol :+ 1e-5 * abs(b)))
+	return(all(abs(a - b) :<= atol :+ rtol * abs(b)))
 }
 
 `RS' CLSPL2::cond(`RM' X, |`SS' n, `RS' tol)                       /* private */
@@ -1811,9 +1836,9 @@ mata set matastrict on
 		version of the library, checked by clspl2, tmpinvl2 and lppinvl2 when
 		they load (an older lclspl2.mlib has another interface of CLSPL2)
 
-		returns: "2.0.0"                                                 (1 x 1)
+		returns: "2.0.1"                                                 (1 x 1)
 	*/
-	return("2.0.0")
+	return("2.0.1")
 }
 end
 

@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 2.0.0  27nov2026}{...}
+{* *! version 2.0.1  02dec2026}{...}
 {viewerjumpto "Syntax" "clspl2##syntax"}{...}
 {viewerjumpto "Description" "clspl2##description"}{...}
 {viewerjumpto "Postestimation" "clspl2##postestimation"}{...}
@@ -202,7 +202,7 @@ unbounded estimate is
 i.e. the minimum-norm least-squares solution of {bf:A}ₖ{bf:z} = {bf:b}, which is the Moore-Penrose
 solution of {bf:A}{bf:z} = {bf:b} when {bf:Z} = {bf:I} and no singular value is discarded. For
 {bf:Z} ≠ {bf:I}, it equals the Bott-Duffin solution ({bf:Z}{bf:A}ᵀ{bf:A}{bf:Z})⁺{bf:Z}{bf:A}ᵀ{bf:b}
-(with the same cutoff), which restricts the estimate to the range of {bf:Z}, but it is computed
+(with the cutoff squared on its eigenvalues), which restricts the estimate to the range of {bf:Z}, but it is computed
 without squaring the condition number of {bf:A}{bf:Z}. The cutoff applies to all steps, and a
 discarded singular value is treated as an exact zero; the effective rank is stored in {cmd:e(rank)}.
 With bounds on {bf:x} or signed slacks, Step 1 solves the bounded least-squares problem
@@ -308,7 +308,9 @@ sample is obtained by resampling the fitted residuals with replacement (bootstra
 null mean is then close to the observed NRMSE by construction, so that the test
 checks the resampling
 variability rather than the fit) or by re-estimating the model with a right-hand side of pure noise
-({cmd:simulate}; Monte Carlo). The sensitivity bands {bf:z} ∓ |{bf:z}|·{it:κ}({bf:A})·‖{bf:b} −
+({cmd:simulate}; Monte Carlo). The p-values are descriptive: the denominator of {it:t} is the
+Monte Carlo standard error of the sample mean, which shrinks with {bf:samplesize()}, so that a
+larger sample makes any nonzero difference significant. The sensitivity bands {bf:z} ∓ |{bf:z}|·{it:κ}({bf:A})·‖{bf:b} −
 {bf:A}{bf:z}‖₂/‖{bf:b}‖₂ (and the corresponding parts for {bf:x} and {bf:y}) are a heuristic,
 condition-weighted measure of sensitivity derived from the perturbation bound of
 the condition number;
@@ -630,6 +632,8 @@ contain the same examples with their output.
 {synopt:{cmd:e(rcond)}}relative cutoff on the singular values ({bf:0} - the
        default cutoff, {bf:-1} - the tolerance){p_end}
 {synopt:{cmd:e(tolerance)}}tolerance of the estimator{p_end}
+{synopt:{cmd:e(cond_tolerance)}}cutoff of the condition numbers
+       ({cmd:condtolerance()}), reused by {cmd:estat corr}{p_end}
 {synopt:{cmd:e(alpha)}}regularization parameter (weight) in the final convex
        program of the CLSP estimator; for {cmd:clspl2} always {bf:1} (added for
        compatibility with the Python-based {helpb clsp}){p_end}
@@ -654,8 +658,8 @@ contain the same examples with their output.
        {bf:0} otherwise{p_end}
 {synopt:{cmd:e(scale)}}{bf:1} if the columns of {bf:A}{bf:Z} are equilibrated,
        {bf:0} otherwise{p_end}
-{synopt:{cmd:e(n_fixed)}}number of components of {bf:z} fixed at a bound in
-       Step 1{p_end}
+{synopt:{cmd:e(n_fixed)}}number of components of {bf:z} in the final working set of
+       Step 1 (fixed at a bound; a free component can also end at a bound){p_end}
 {synopt:{cmd:e(kkt_error)}}KKT error of the bounded Step 1{p_end}
 {synopt:{cmd:e(bound_error)}}largest bound violation of {bf:z}{p_end}
 {synopt:{cmd:e(eq_error)}}equality error ‖{bf:A}ₖ{bf:z} − {bf:w}*‖₂ of
@@ -910,6 +914,32 @@ time and memory grow quickly with the number of unknowns; {cmd:estat corr}
 multiply the cost.{p_end}
 
 {marker whatsnew}{...}
+{title:What's new in version 2.0.1}
+
+{pstd}
+Version 2.0.1 fixes the defects found in an external review:
+
+{p 8 10 2}
+- the bound tolerance of the bounded first step no longer has a floor of 1: it
+is {bf:tolerance()}·max|{bf:b}|/max|{bf:A}·{bf:Z}| in the units of {bf:z} (so
+that the fit no longer depends on the units of the data);
+
+{p 8 10 2}
+- with {bf:zerodiagonal}, a {bf:b()} with more rows than {bf:C} and {bf:M} is
+an error (code 503) instead of being truncated;
+
+{p 8 10 2}
+- {cmd:estat corr} refits with the {bf:condtolerance()} of the fit (new
+{cmd:e(cond_tolerance)});
+
+{p 8 10 2}
+- the error for an invalid {bf:z()} says whether its shape is wrong or it is
+not symmetric and idempotent.
+
+{p 8 10 2}
+- the check that {bf:z()} is symmetric and idempotent is absolute, within {bf:tolerance()}
+(a relative term of 1e-5 accepted e.g. {bf:z()} = 0.999995 with {bf:tolerance(1e-12)}).
+
 {title:What's new in version 2.0.0}
 
 {pstd}
