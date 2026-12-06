@@ -1,9 +1,10 @@
-version 15.1
+version 16.0
 
-// CERTIFICATION FILE for CLSPL2()
+// CERTIFICATION FILE for CLSPL2() 2.1.0 (lclspl2.mlib)
 discard
 clear
 clear mata
+mata: clspl2_version()
 mata: CLSP = CLSPL2()
 
 // AP problem with zero diagonal
@@ -40,3 +41,20 @@ mata: R.get("rmsa_i")
 mata: T = CLSP.ttest()
 mata: T.get("p_two_sided")
 mata: T.get("nrmse")
+/* status of the last solve */
+mata: CLSP.step1, CLSP.final_status, CLSP.solver, CLSP.polish
+
+// 2.1.0: blocks with no unknown in common are solved apart (x = (1, 1e15))
+mata: CLSP = CLSPL2()
+mata: CLSP.solve("", I(2), J(0,0,.), J(0,0,.), (1 \ 1e15), ., ., ., ., ., ///
+                 1, J(0,0,.), ., ., ., ., ., (0 \ .), (2 \ .))
+mata: CLSP.x
+mata: CLSP.zhat
+mata: CLSP.step1, CLSP.final_status, CLSP.solver, CLSP.polish
+// 2.1.0: every row in its own terms (x = (0, 0, 1, 1e8), polish True)
+mata: C = (1, 1, 0, 0 \ 0, 1, 1, 0 \ 0, 0, 0, 1)
+mata: CLSP = CLSPL2()
+mata: CLSP.solve("", C, J(0,0,.), J(0,0,.), (0 \ 1 \ 1e8), ., ., ., ., ., ///
+                 1, J(0,0,.), ., ., ., ., ., 0)
+mata: CLSP.x
+mata: CLSP.step1, CLSP.final_status, CLSP.solver, CLSP.polish

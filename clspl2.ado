@@ -1,6 +1,6 @@
-*! version 2.0.1  02dec2026  I I Bolotov
+*! version 2.1.0  05dec2026  I I Bolotov
 program define clspl2, eclass byable(recall)
-	version 15.1
+	version 16.0
 	/*
 		Convex Least Squares Programming (CLSP) is a two-step estimator for
 		underdetermined, ill-posed or structurally constrained least-squares
@@ -8,14 +8,14 @@ program define clspl2, eclass byable(recall)
 		unknowns and signed slacks enforced by bounded-variable least squares;
 		Step 2 selects, among the solutions with the same fit, the one closest
 		to the pseudoinverse estimate in the L2 norm (the Ridge case, α = 1),
-		solved exactly in Mata and verified. All rows are least-squares rows;
-		only the bounds and the slack signs are enforced exactly. The command
-		follows the methodology of pyclsp 5.0.0 and reports condition numbers,
-		partial R², the normalized RMSE (NRMSE), bootstrap or Monte Carlo
-		t-tests on the NRMSE and condition-weighted sensitivity bands.
+		solved exactly in Mata, polished and verified, each row and variable in
+		its own terms. All rows are least-squares rows; only the bounds and the
+		slack signs are enforced exactly. The command follows the methodology
+		of pyclsp 5.1.0 and reports condition numbers, partial R², the NRMSE,
+		bootstrap or Monte Carlo t-tests on the NRMSE and sensitivity bands.
 
 		Author: Ilya Bolotov, MBA, Ph.D.
-		Date: 27 November 2026
+		Date: 5 December 2026
 	*/
 	tempname vars
 	// replay last result
@@ -37,7 +37,7 @@ program define clspl2, eclass byable(recall)
 		b(string) Constraints(string) Slackvars(string) MODel(string)		///
 		m(int 0) p(int 0) i(int 1) j(int 1) ZERODiagonal r(int 1) Z(name)	///
 		RCOND(real  0) TOLerance(real -1) ITERationlimit(int 0) noFINAL		///
-		LOWERbound(numlist miss) UPPERbound(numlist miss) SLACKSign SCALE	///
+		LOWERbound(string) UPPERbound(string) SLACKSign SCALE				///
 		CONDTOLerance(real 1e-14) nested x POST ESAMPLE(varname) *			///
 	]
 	// adjust and preprocess options for the CLSPL2 Mata class
@@ -45,6 +45,9 @@ program define clspl2, eclass byable(recall)
 		di as err `"option `options' not allowed"'
 		exit 198
 	}
+	// bounds as typed, at full double precision
+	_fullnumlist lowerbound   `"`lowerbound'"'
+	_fullnumlist upperbound   `"`upperbound'"'
 	if           ustrregexm( `"`anything'"',       "^estat",     1)           {
 		_estat `=ustrregexrf(`"`anything'"',       "^estat", "", 1)', `options'
 		exit 0
@@ -108,7 +111,7 @@ program define clspl2, eclass byable(recall)
 		}
 	}
 	if (`m' <  0 | `p' <  0 | `i' <  0 | `j' <  0)                            {
-		di as err "m(), p(), i(), and j() must be non-negative"
+		di as err "m(), p(), i() and j() must be non-negative"
 		exit 198
 	}
 	if (`r' <  1 | `iterationlimit'          <  0)                            {
@@ -199,7 +202,7 @@ program define clspl2, eclass byable(recall)
 		      exit(198);                                                    ///
 		  };;
 	mata: if (C == J(0,0,.) & M == J(0,0,.) & m == . & p == .) {            ///
-		      errprintf("LHS error: all of constraints(), model(), m(), " + ///
+		      errprintf("LHS error: all of constraints(), model(), m() " +  ///
 		                "and p() are misspecified\n");                      ///
 		      exit(198);                                                    ///
 		  };;
@@ -216,7 +219,7 @@ program define clspl2, eclass byable(recall)
 end
 
 program define _post, eclass
-	version 15.1
+	version 16.0
 	// syntax
 	syntax, TOUSE(name) CMDLINE(string asis) [nested x]
 	// make the command metadata (clspl2 can be both standalone and nested)
@@ -263,7 +266,7 @@ program define _post, eclass
 end
 
 program define _estat, eclass
-	version 15.1
+	version 16.0
 	tempname tmp warnings error bar
 	// assert last result
 	cap conf mat e(z)
@@ -365,7 +368,7 @@ program define _estat, eclass
 end
 
 program define _read, sclass
-	version 15.1
+	version 16.0
 	// scalars, macros and matrices in e()
 	mata: CLSP =  CLSPL2()
 	foreach  s   in    iteration_limit r r_max rcond tolerance alpha rank	///
@@ -398,7 +401,7 @@ program define _read, sclass
 end
 
 program define _reorder, eclass
-	version 15.1
+	version 16.0
 	loc rows =  e(C_idx)[1, 1]
 	loc cols =  e(C_idx)[1, 2]
 	// scalars, macros and matrices in e()
@@ -484,7 +487,7 @@ program define _reorder, eclass
 end
 
 program define _store, sclass
-	version 15.1
+	version 16.0
 	// syntax
 	syntax name, Result(string) Type(string)
 	loc result =             substr(strlower("`result'"),             1, 1)
@@ -502,7 +505,7 @@ program define _store, sclass
 	else if  "`namelist'" =="final"											///
 	cap mata: st_global("`result'(`tmp')", ("False","True")[CLSP.final+1]   )
 	else if  "`namelist'" =="seed"											///
-	cap mata: st_global("`result'(`tmp')",           strofreal(CLSP.seed)   )
+	cap mata: st_global("`result'(`tmp')", strofreal(CLSP.seed, "%21.0g"))
 	else																	///
 	cap mata: st_`_fun'("`result'(`tmp')",                  CLSP.`namelist')
 	if _rc																	///
@@ -511,7 +514,7 @@ program define _store, sclass
 end
 
 program define _summary, sclass
-	version 15.1
+	version 16.0
 	tempname tmp
 	if "`1'" == ""    _read
 	mata:    st_rclear()                               // store results
@@ -564,7 +567,7 @@ program define _summary, sclass
 	if `corr'																///
 	foreach s in   rmsa_i rmsa_dkappaC rmsa_dkappaB rmsa_dkappaA			///
 				   rmsa_dnrmse rmsa_dzhat rmsa_dz rmsa_dx                     {
-		mata: display(_sprint("`s'",               st_matrix("r(`s')"      )))
+		mata: display(_sprint(usubstr("`s'", 6, .), st_matrix("r(`s')"     )))
 	}
 	di as  res  _n "Goodness of Fit:"
 	mata:  display(_sprint("r2_`p'",            st_numscalar("e(r2_`p')"   )))
@@ -578,16 +581,18 @@ program define _summary, sclass
 end
 
 * Mata library ************
-version 15.1
-cap mata: st_local("v", clspl2_version())
-if _rc {
-	di as err "lclspl2.mlib 2.0.1 or later not found; install clspl2 from "	///
+* (the methodology of pyclsp 5.1.0 requires lclspl2.mlib 2.1.0 or later)
+version 16.0
+cap mata: st_local("v", strofreal(strtoreal(tokens(subinstr(				///
+	clspl2_version(), ".", " "))) * (1e6 \ 1e3 \ 1) >= 2001000))
+if _rc | "`v'" != "1" {
+	di as err "lclspl2.mlib 2.1.0 or later not found; install clspl2 from " ///
 			  "SSC and type {bf:mata mlib index}"
 	exit 3499
 }
 
 * Mata code ***************
-version 15.1
+version 16.0
 
 loc RS           real scalar
 loc SS           string scalar
@@ -631,4 +636,39 @@ mata set matastrict on
                      return(sprintf("%"+strofreal(w)+"."+strofreal(ep)+"e", x))
     else             return(fixed)
 }
+end
+
+program define _fullnumlist
+	version 16.0
+	/*
+		numlist at full double precision: syntax checks the list as before,
+		but its result keeps 13 significant digits, so each number is taken
+		as typed, written with 18 significant digits (%25.17e: %25.17g
+		dropped a digit, e.g. 1.2345678901234567e+19 became the next double)
+		and kept as typed if that does not give the same double; a token
+		that numlist expands (a range such as 0/5, or 1e400, a missing
+		value) is expanded alone
+	*/
+	args lname list max
+	if (`"`list'"' == "") exit
+	loc 0 `", `lname'(`list')"'
+	syntax , `lname'(numlist miss `=cond("`max'" != "", "max=`max'", "")')
+	loc out
+	foreach t of loc list {
+		if      ustrregexm("`t'", "^\.[a-z]?$") loc out `out' `t'
+		else if (real("`t'") < .)                                           {
+			loc v  = strtrim(string(real("`t'"), "%25.17e"))
+			if (real("`v'") != real("`t'")) loc v `t'
+			loc out `out' `v'
+		}
+		else                                                                {
+			cap numlist "`t'", miss
+			if _rc                                                          {
+				c_local `lname' ``lname''          // as numlist expands it
+				exit
+			}
+			loc out `out' `r(numlist)'
+		}
+	}
+	c_local `lname' `out'
 end
