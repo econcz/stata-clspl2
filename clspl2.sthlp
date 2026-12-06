@@ -883,10 +883,13 @@ The same estimator is available in Python
 ({browse "https://pypi.org/project/pyclsp/":pyclsp}), R
 ({browse "https://cran.r-project.org/package=rclsp":rclsp}), Julia
 ({browse "https://github.com/econcz/CLSP.jl":CLSP.jl}, a port of rclsp) and
-MATLAB ({browse "https://github.com/econcz/mclspl2":mclspl2}), whose Julia and
-MATLAB ports follow the CLSP 5.0 methodology; their READMEs contain similar
-examples with their output (examples with random data differ by the
-random-number generator).
+MATLAB ({browse "https://github.com/econcz/mclspl2":mclspl2}, without
+toolboxes, also in GNU Octave 11). The MATLAB package is also on
+{browse "https://www.mathworks.com/matlabcentral/fileexchange/185404-mclspl2":MATLAB Central File Exchange}
+and, as {cmd:matlab-mclspl2}, in the conda channel {cmd:ilyabolotov}. Like this
+command, the Julia and MATLAB ports follow the CLSP 5.1 methodology; their
+READMEs contain similar examples with their output (examples with random data
+differ by the random-number generator).
 
 {pstd}
 The Mata class {cmd:CLSPL2} is compiled into the library {cmd:lclspl2.mlib}
