@@ -882,7 +882,7 @@ usually of the order of {it:ε} times the largest values of the problem (see
 The same estimator is available in Python
 ({browse "https://pypi.org/project/pyclsp/":pyclsp}), R
 ({browse "https://cran.r-project.org/package=rclsp":rclsp}), Julia
-({browse "https://github.com/econcz/CLSP.jl":CLSP.jl}, a port of rclsp) and
+({browse "https://github.com/econcz/CLSPModels.jl":CLSPModels.jl}, a port of rclsp) and
 MATLAB ({browse "https://github.com/econcz/mclspl2":mclspl2}, without
 toolboxes, also in GNU Octave 11). The MATLAB package is also on
 {browse "https://www.mathworks.com/matlabcentral/fileexchange/185404-mclspl2":MATLAB Central File Exchange}
